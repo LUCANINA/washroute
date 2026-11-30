@@ -19300,9 +19300,19 @@
   // dated later this month has not been paid. Before this, Paid YTD counted the
   // whole open month, forecasts included. ONE function for the tile, YTD and the
   // chart's partial bar, so the three cannot disagree.
+  // Session 374 (David, 11-30: "paid month to date seems low"). Splits alone
+  // covered 3 of 13 loans -- the rest had no November statement loaded yet, so
+  // the tile read $25,246.87 against ~$30,220 that Xero had already seen leave.
+  // Now: a loan WITH recorded payments this month counts those (they carry the
+  // principal/interest split). A loan with NONE counts how far its Xero balance
+  // has fallen since last month-end, from the nightly xero_daily row (s371) --
+  // the same Xero-balance method closed months use (_debtPaidInMonth). That
+  // figure is kept apart as `unsplit`: mid-month the interest reallocation
+  // journals have not run, so it is a payment, not yet principal.
   function _debtPaidToDate() {
     const ym = today().slice(0, 7), todayIso = today();
-    const tot = { principal: 0, interest: 0, count: 0 };
+    const tot = { principal: 0, interest: 0, unsplit: 0, count: 0 };
+    const withSplits = new Set();
     for (const s2 of (_allLoanSplits || [])) {
       if (s2.status === 'voided' || s2.status === 'staged') continue;
       if ((s2.period_label || '').slice(0, 7) !== ym) continue;
@@ -19315,6 +19325,22 @@
       tot.principal += Number(s2.principal_amount || 0);
       tot.interest += Number(s2.interest_amount || 0);
       tot.count++;
+      withSplits.add(s2.loan_account_id);
+    }
+    const [y, m] = ym.split('-').map(Number);
+    const prevEnd = new Date(Date.UTC(y, m - 1, 0)).toISOString().slice(0, 10);
+    for (const a of (_allLoanAccounts || [])) {
+      if (withSplits.has(a.id)) continue;
+      let open = null, d = null;
+      for (const b of (_allLoanBookBalances || [])) {
+        if (b.loan_account_id !== a.id || b.balance == null) continue;
+        if (b.basis === 'xero_rebuild' && String(b.as_of) === prevEnd) open = b;
+        if (b.basis === 'xero_daily' && String(b.as_of) > prevEnd && String(b.as_of) <= todayIso
+            && (!d || String(b.as_of) > String(d.as_of))) d = b;
+      }
+      if (!open || !d) continue;
+      // A drawdown raises the balance; it is not a payment, so never negative.
+      tot.unsplit += Math.max(0, Number(open.balance) - Number(d.balance));
     }
     return tot;
   }
@@ -19443,7 +19469,7 @@
     }
     // The open month, to date -- drawn lighter and labelled, never mistaken for a full month.
     const mtd = _debtPaidToDate();
-    if (mtd.principal || mtd.interest) byMonth.set(today().slice(0, 7), { p: mtd.principal, i: mtd.interest, partial: true });
+    if (mtd.principal || mtd.interest || mtd.unsplit) byMonth.set(today().slice(0, 7), { p: mtd.principal + (mtd.unsplit || 0), i: mtd.interest, partial: true });
     renderClientDebtChart(byMonth);
   }
 
@@ -24594,12 +24620,12 @@
     // Xero month-end pair (before July 2026) fall back to the splits, per loan.
     const paidInMonth = _debtPaidInMonth;
     const lastMonth = paidInMonth(lastMonthLabel);
-    const ytd = { principal: 0, interest: 0 };
+    const ytd = { principal: 0, interest: 0, unsplit: 0 };
     for (let mm = 1; mm <= tm; mm++) {
       const ym = `${ty}-${String(mm).padStart(2, '0')}`;
       // The current month is still open: no month-end balance yet, splits only.
       const t = ym === thisMonthLabel ? _debtPaidToDate() : paidInMonth(ym);
-      ytd.principal += t.principal; ytd.interest += t.interest;
+      ytd.principal += t.principal; ytd.interest += t.interest; ytd.unsplit += (t.unsplit || 0);
     }
 
     const money = (n) => '$' + n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -24613,8 +24639,8 @@
 
     const breakdownCard = (label, totals, title) => `<div class="bk-tile"${title ? ` title="${esc(title)}"` : ''}>
       <div class="bk-tile-label">${label}</div>
-      <div class="bk-tile-value">${money(totals.principal + totals.interest)}</div>
-      <div class="bk-tile-delta flat">${money(totals.principal)} principal · ${money(totals.interest)} interest</div>
+      <div class="bk-tile-value">${money(totals.principal + totals.interest + (totals.unsplit || 0))}</div>
+      <div class="bk-tile-delta flat">${money(totals.principal)} principal · ${money(totals.interest)} interest${totals.unsplit ? ` · ${money(totals.unsplit)} not yet split` : ''}</div>
     </div>`;
 
     // Session 250: wrapped in .lct so these read exactly like the closing
@@ -24630,7 +24656,7 @@
     el.innerHTML = `<div class="lct"><div class="bk-tiles">` +
       card('Active loans', active, 'var(--gray-900)') +
       card(outstandingLabel, money(totalOutstanding), 'var(--gray-900)', outstandingTitle) +
-      breakdownCard(`Paid this month to date (${thisMonthLabel})`, _debtPaidToDate(), 'Payments recorded so far this month, up to today. Payments scheduled later this month, or set up in Xero but not yet matched to the bank, are not counted until they clear.') +
+      breakdownCard(`Paid this month to date (${thisMonthLabel})`, _debtPaidToDate(), 'Payments so far this month, up to today. Loans with a recorded payment show its principal/interest split. Loans with none yet count how far their Xero balance has fallen since last month-end (as of last night) -- shown as "not yet split" until the statement arrives. Payments not yet in Xero are not counted.') +
       breakdownCard(`Paid last month (${lastMonthLabel})`, lastMonth, 'Principal: how far each loan\'s balance fell in Xero that month (payoffs included). Interest: as recorded on each payment. -- reflects real payments already shown on a statement or schedule.') +
       breakdownCard(`Paid YTD (${ty})`, ytd, 'Principal from Xero balance changes where month-end balances exist (July onward), recorded payments before that. Interest as recorded.') +
       `</div></div>`;

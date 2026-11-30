@@ -14411,6 +14411,19 @@ picked up the new anchor.
 
 ## Session Log
 
+### Session 374 — 2026-11-30 — "Paid this month to date" counted 3 of 13 loans
+
+David: "paid month to date seems low" ($25,246.87). `_debtPaidToDate()` summed November splits only, and only
+Stripe 304, PCV 254 and Verdant 394 had any — the bank/equipment loans have no split since Aug/Sep (no statements
+loaded). Closed months never showed this because `_debtPaidInMonth` takes principal from Xero month-end balances.
+Fix (dashboard only, no migration, no edge function): a loan WITH this month's splits counts them as before; a loan
+with NONE counts max(0, xero_rebuild at last month-end − latest xero_daily this month), returned as `unsplit`
+(mid-month reallocation journals have not run, so it is a payment, not principal). Tile sub-line adds
+"· $X not yet split"; YTD carries it; chart partial bar folds it into the bar. Expected today: $25,870.83 splits +
+$8,626.24 Xero = $34,497.07. OPEN: Dexter 233, BayFirst 251, EIDL 299 show no November movement in Xero at all —
+David to check the bank feed (uncoded lines vs. payment not made). Dexter is a prestaging loan with no split since
+2026-09, so its staging chain may also have stalled — worth a look.
+
 ### Session 373 — 2026-11-23 — Stripe processing fees misfiled to 828
 
 David: "Stripe Fees seem suspiciously high this month." 828 = $1,705.21 Nov vs $222.44 Oct. Not a parsing error:
