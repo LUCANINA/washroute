@@ -65548,6 +65548,33 @@ async function _dvIframeLoaded() {
   }
   window.oaVoidPayment = oaVoidPayment;
 
+  // Session (2026-12-01): invoice emails prefill the BILLING month. Templates
+  // were being saved with a literal month typed by hand ("October, 2026"), so
+  // next month's email repeated last month's text. On open we swap any month
+  // name (with optional year) for the month being billed; on save we turn it
+  // back into {{month}} so templates stay portable. Only when the selected
+  // range sits inside one calendar month — otherwise text is left as typed.
+  const OA_MONTHS = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+  function oaBillingMonth() {
+    const f = (document.getElementById('rpt-from')?.value || '').split('-');
+    const t = (document.getElementById('rpt-to')?.value || '').split('-');
+    if (f.length < 2 || t.length < 2 || f[0] !== t[0] || f[1] !== t[1]) return null;
+    const m = OA_MONTHS[parseInt(f[1], 10) - 1];
+    return m ? { name: m, year: f[0], label: m + ' ' + f[0] } : null;
+  }
+  const OA_MONTH_RE = new RegExp('\\b(' + OA_MONTHS.join('|') + ')\\b(,?\\s+(\\d{4}))?', 'g');
+  function oaFillMonth(text) {
+    const bm = oaBillingMonth();
+    let out = (text || '').replace(/\{\{month\}\}/g, bm ? bm.label : '{{month}}');
+    if (!bm) return out;
+    return out.replace(OA_MONTH_RE, (all, name, yrPart) => yrPart ? bm.label : bm.name);
+  }
+  function oaUnfillMonth(text) {
+    const bm = oaBillingMonth();
+    if (!bm || !text) return text;
+    return text.split(bm.label).join('{{month}}');
+  }
+
   async function openStandaloneInvoiceModal(customerId) {
     _invoiceOverrideDescriptors = null;
     _invoiceGroupId = null;
@@ -65566,7 +65593,7 @@ async function _dvIframeLoaded() {
 
     const defaultSubject = 'Family Laundry Invoice — {{period}}';
     const defaultBody    = 'Hi,\n\nPlease find attached your invoice for {{period}}.\n\nLet me know if you have any questions.\n\nBest,\nDavid';
-    const expand = s => (s || '').replace(/\{\{period\}\}/g, period);
+    const expand = s => oaFillMonth((s || '').replace(/\{\{period\}\}/g, period));
 
     document.getElementById('inv-group-label').textContent = name + ' — Individual Invoice';
     document.getElementById('inv-to').value      = (tpl?.invoice_to_email || tpl?.email_cache || '');
@@ -65598,8 +65625,8 @@ async function _dvIframeLoaded() {
     document.getElementById('inv-group-label').textContent = g.name + ' — ' + (g.invoice_style === 'consolidated' ? 'Consolidated Invoice' : 'Separate Invoices');
     document.getElementById('inv-to').value = primaryContacts.map(c => c.email).join(', ') || '';
     document.getElementById('inv-cc').value = ccContacts.map(c => c.email).join(', ') || '';
-    document.getElementById('inv-subject').value = (g.email_subject_template || 'Family Laundry Invoice — {{period}}').replace('{{period}}', period);
-    document.getElementById('inv-body').value = (g.email_body_template || '').replace(/{{period}}/g, period);
+    document.getElementById('inv-subject').value = oaFillMonth((g.email_subject_template || 'Family Laundry Invoice — {{period}}').replace('{{period}}', period));
+    document.getElementById('inv-body').value = oaFillMonth((g.email_body_template || '').replace(/{{period}}/g, period));
 
     // Build attachment list preview
     const members = _oaReportRows.filter(([, r]) => r.groupId === groupId);
@@ -66284,7 +66311,7 @@ ${orderSections}
       // values. Auto-unwrap the period string back to {{period}} so templates stay
       // portable month-to-month.
       const _period = document.getElementById('oa-period-label').textContent || '';
-      const _unwrap = s => (_period && s) ? s.split(_period).join('{{period}}') : s;
+      const _unwrap = s => oaUnfillMonth((_period && s) ? s.split(_period).join('{{period}}') : s);
 
       // Standalone (individual customer) path — save to customers.invoice_*
       if (_invoiceCustomerId && !_invoiceGroupId) {
