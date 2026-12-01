@@ -65569,6 +65569,9 @@ async function _dvIframeLoaded() {
     if (!bm) return out;
     return out.replace(OA_MONTH_RE, (all, name, yrPart) => yrPart ? bm.label : bm.name);
   }
+  // Billing month in the PDF file name, e.g. " (November 2026)". Empty when the
+  // selected range spans more than one month.
+  function oaMonthSuffix() { const bm = oaBillingMonth(); return bm ? ' (' + bm.label + ')' : ''; }
   function oaUnfillMonth(text) {
     const bm = oaBillingMonth();
     if (!bm || !text) return text;
@@ -65600,7 +65603,7 @@ async function _dvIframeLoaded() {
     document.getElementById('inv-cc').value      = (tpl?.invoice_cc_emails || '');
     document.getElementById('inv-subject').value = expand(tpl?.invoice_subject_template || defaultSubject);
     document.getElementById('inv-body').value    = expand(tpl?.invoice_body_template || defaultBody);
-    document.getElementById('inv-attachment-list').innerHTML = `<div>📄 ${name} — Invoice.pdf</div>`;
+    document.getElementById('inv-attachment-list').innerHTML = `<div>📄 ${name} — Invoice${oaMonthSuffix()}.pdf</div>`;
     document.getElementById('inv-adjustments').style.display = '';
     hideAddAdjustmentRow();
     await loadPendingAdjustments();
@@ -65632,10 +65635,10 @@ async function _dvIframeLoaded() {
     const members = _oaReportRows.filter(([, r]) => r.groupId === groupId);
     const attachEl = document.getElementById('inv-attachment-list');
     if (g.invoice_style === 'consolidated') {
-      attachEl.innerHTML = `<div>📄 ${g.name} — Consolidated Invoice.pdf</div>`;
+      attachEl.innerHTML = `<div>📄 ${g.name} — Consolidated Invoice${oaMonthSuffix()}.pdf</div>`;
     } else {
       attachEl.innerHTML = members.map(([, r]) =>
-        `<div>📄 ${r.name} — Invoice.pdf</div>`
+        `<div>📄 ${r.name} — Invoice${oaMonthSuffix()}.pdf</div>`
       ).join('');
     }
 
@@ -66238,8 +66241,16 @@ ${orderSections}
 
       if (!toStr || !subject || !bodyText) { showToast('Please fill in To, Subject, and Message', 'error'); return; }
 
-      const to = toStr.split(',').map(e => ({ email: e.trim() })).filter(e => e.email);
-      const cc = ccStr ? ccStr.split(',').map(e => ({ email: e.trim() })).filter(e => e.email) : [];
+      // SendGrid rejects the whole send (400) if any address appears twice across
+      // To/CC. Drop repeats case-insensitively; an address in To wins over CC.
+      const _seen = new Set();
+      const _uniq = str => (str || '').split(/[,;]/).map(e => e.trim()).filter(e => {
+        const k = e.toLowerCase();
+        if (!e || _seen.has(k)) return false;
+        _seen.add(k); return true;
+      }).map(email => ({ email }));
+      const to = _uniq(toStr);
+      const cc = _uniq(ccStr);
 
       // Generate invoice PDFs
       const invData = getSelectedInvoiceData();
@@ -66263,7 +66274,7 @@ ${orderSections}
       const attachments = [];
       // Build PDFs directly from order data (not from HTML screenshots)
       for (const inv of invData) {
-        const fname = inv.filename + (inv.invoiceNumber ? ' ' + inv.invoiceNumber : '');
+        const fname = inv.filename + oaMonthSuffix() + (inv.invoiceNumber ? ' ' + inv.invoiceNumber : '');
         try {
           const pdfBase64 = buildInvoicePdfBase64(inv.title, inv.orders, inv.period, inv.groupName, inv.invoiceNumber, inv.adjustments);
           attachments.push({
