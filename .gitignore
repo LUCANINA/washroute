@@ -28,3 +28,6 @@ supabase/.temp/
 # Superseded files parked for manual deletion (never committed)
 _to_delete/
 tests/fixtures/.denied-tables.json
+
+# Business documents Claude makes for David (not app code)
+Claude outputs/
