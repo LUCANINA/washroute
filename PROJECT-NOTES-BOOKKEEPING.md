@@ -117,6 +117,14 @@ evidence → no verdict; derived schedule not evidence (proven red by removing t
 `loan-check` (9, green; red when the tab is removed from the view allowlist; asserts the screen calls nothing but
 loan-check). Full harness: 37 red **identical** on HEAD and on this change — the fixture is from 2026-09-09; refresh it.
 
+**Follow-up, same day: iBusiness no longer held back as "two readings disagree".** Live: 8 of 9 November PDFs filed
+from the dropzone; iBusiness sat at "needs a quick look" because the browser reports its PRINTED date (12-03) and
+`loan-document-intake` dates it by the split period (11-01) — one document, both right (s281's two dates). New
+`_bkSameStatementDate()` accepts exactly that shape (server date == first day of the browser's own splitPeriodLabel),
+used by both the batch (`_bkApplyServerVerdict`) and the single-file modal (`_liApplyServerExtras`). Any other date
+difference still blocks. Live result after filing: November = 10 correct, 1 need document (EIDL, correct — its 11/25
+statement reports the 10/22 payment).
+
 **Not covered yet:** bulk history imports (Ford transaction-history) don't pass `applied_payment_date`, so their rows
 are not evidence — deliberately, the history rows' date semantics were not re-verified. Interest account is the
 constant `800`.

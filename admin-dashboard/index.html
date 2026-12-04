@@ -13516,7 +13516,7 @@
         const d = (server.facts || []).find(x => x.field === 'statement_date');
         const diffs = [];
         if (f && Math.abs(Number(f.value) - Number(item.browserParsed.principalBalance)) > 0.005) diffs.push('balance');
-        if (d && String(d.value) !== String(item.browserParsed.statementDate)) diffs.push('date');
+        if (d && !_bkSameStatementDate(d.value, item.browserParsed)) diffs.push('date');
         if (diffs.length) {
           item.status = 'manual'; item.confidence = 'low';
           item.proposal = `Two readings of this statement disagree on the ${diffs.join(' and ')} — check it by hand before filing.`;
@@ -29119,6 +29119,22 @@ ${noActivityNote}
       </div>`;
   }
 
+  // Session 375: do the server's and the browser's dates name the same document?
+  // A billing statement carries TWO dates (s281): its own printed date, and the
+  // period its "Last Month" split describes. The browser reports the printed date
+  // plus splitPeriodLabel; loan-document-intake dates the row by the split period's
+  // first day. So iBusiness's Dec 3 statement reads 2026-12-03 here and 2026-11-01
+  // there -- one document, both readers right -- and every one was held back as
+  // "two readings disagree", in the batch and in this modal. Agreement is accepted
+  // ONLY for that exact shape: the server date is the first of the period the
+  // browser itself stated. Any other difference still blocks.
+  function _bkSameStatementDate(serverDate, parsed) {
+    const sd = String(serverDate ?? '');
+    if (sd === String(parsed?.statementDate ?? '')) return true;
+    const per = parsed?.splitPeriodLabel;
+    return !!per && /^\d{4}-\d{2}$/.test(per) && sd === per + '-01';
+  }
+
   // Surfaces the server's extra facts and flags any disagreement with the browser's
   // reading. A mismatch here means two independent readers disagree about a number
   // that is about to hit the books -- it must never be resolved silently.
@@ -29135,7 +29151,7 @@ ${noActivityNote}
     if (sBal && Math.abs(Number(sBal.value) - Number(browserParsed.principalBalance)) > 0.005) {
       diffs.push(`balance ${browserParsed.principalBalance} here vs ${sBal.value} on the server`);
     }
-    if (sDate && String(sDate.value) !== String(browserParsed.statementDate)) {
+    if (sDate && !_bkSameStatementDate(sDate.value, browserParsed)) {
       diffs.push(`date ${browserParsed.statementDate} here vs ${sDate.value} on the server`);
     }
     if (diffs.length) {
