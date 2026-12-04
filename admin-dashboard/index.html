@@ -12790,9 +12790,19 @@
   }
 
   // APPROVALS: nothing is wrong — computed and waiting on a human to approve.
+  // Session 375 (David: "turn off this manual post feature"): loan writes to Xero
+  // are OFF. Mirrors LOAN_XERO_WRITES_ENABLED in supabase/functions/_shared/
+  // loan-posting.ts, which is what actually refuses -- this only stops the
+  // dashboard OFFERING the action. Loan check is the loan workflow now.
+  const LOAN_WRITES_ENABLED = false;
+  const LOAN_WRITES_OFF_MSG = 'Posting loans to Xero is turned off. Use Loan check for the exact entry, and make it in Xero.';
+
   function _bkApprovalQueueItems() {
     const items = [];
-    (_allLoanSplits || []).filter(s => s.status === 'pending_review').forEach(s => {
+    // Loan split approvals are a POST to Xero -- with writes off there is nothing
+    // to approve, so they leave the queue (and the nav badge, which counts it).
+    // Payroll approvals below are unaffected.
+    (LOAN_WRITES_ENABLED ? (_allLoanSplits || []) : []).filter(s => s.status === 'pending_review').forEach(s => {
       const name = s.loan_accounts?.xero_account_name || s.loan_accounts?.lender_account_number || 'Loan';
       // Session 226: a future schedule period on a pre-staging loan doesn't get
       // posted — it gets STAGED (a pre-split transaction created in Xero ahead of
@@ -16466,6 +16476,14 @@
   const READ_TIMEOUT_MSG  = 'Timed out waiting for a response — Xero may be slow to respond right now. Try again in a moment.';
 
   async function _loanFn(name, bodyObj, timeoutMs, opts) {
+    // Session 375: any button still wired to a loan WRITE answers with the reason
+    // instead of calling the server (which would refuse anyway). Previews,
+    // sweeps, mark-already-in-Xero and every analysis still go through.
+    if (!LOAN_WRITES_ENABLED && bodyObj && (
+        (name === 'loan-xero-post' && (bodyObj.confirm === true || bodyObj.stage === true || bodyObj.revert === true || bodyObj.unstage === true || bodyObj.attach_only === true)) ||
+        (name === 'loan-find-difference' && (bodyObj.post_fix || bodyObj.post_exception || bodyObj.post_writeoff || bodyObj.post_recorded || bodyObj.post_crossloan)))) {
+      return { ok: false, data: { error: LOAN_WRITES_OFF_MSG, writes_disabled: true } };
+    }
     // Bug fix (session 205 cont.): this used to let a network failure/timeout/CORS
     // error propagate as an uncaught exception straight out of the fetch call --
     // any caller that awaited it without its own try/catch (e.g. openLoanReviewModal)

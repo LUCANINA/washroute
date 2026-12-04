@@ -8,6 +8,7 @@ import { anchorsByBalanceDate, refusedAnchors, looksPeriodLabelled, normalizeBas
 import { findStaleSplits, trueUpJournalLines, trueUpCard } from '../_shared/stale-split-trueup.ts'
 import { readRateLimit, rateLimitMessage } from '../_shared/xero-429.ts'
 import { budgetFromResponse, refuseBeforeSpending, type XeroBudget } from '../_shared/xero-budget.ts'
+import { LOAN_XERO_WRITES_ENABLED, LOAN_WRITES_OFF_MESSAGE } from '../_shared/loan-posting.ts'
 // s291 cont.: COUNT WHAT A CLICK SPENDS. Every Find the Fix runs a full ledger pull
 // and nothing has ever measured it -- so the two fixes still open on item 1 (a cache
 // on the walk, a budget the close band can see) would both have been built on a
@@ -2804,6 +2805,14 @@ async function handle(req: Request, meter: XeroMeter): Promise<Response> {
   // post_fix in every respect -- admin/manager, full server-side re-analysis on
   // this same request, exact-token match or nothing posts.
   const post_exception = !!body.post_exception
+  // Session 375: loan writes to Xero are OFF (_shared/loan-posting.ts). Every
+  // posting flag stops here, before any branch that could reach ManualJournals.
+  // The analysis (no post_* flag) is untouched.
+  if (!LOAN_XERO_WRITES_ENABLED && (post_fix || post_exception || post_writeoff || post_recorded || body.post_crossloan)) {
+    return new Response(JSON.stringify({ error: LOAN_WRITES_OFF_MESSAGE, writes_disabled: true }), {
+      status: 403, headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' },
+    })
+  }
 
   let role = await callerRole(req)
   // session 261: the nightly attribution job, authenticating on the shared secret

@@ -2,6 +2,19 @@
 
 > ## ⏭️ START HERE — first thing, next session (left by session 369, 2026-11-06 17:5x UTC)
 >
+> **000000. SESSION 375 (2026-12-04) — LOAN WRITES TO XERO ARE OFF (David: "turn off this manual post feature"). NOT LIVE until:**
+> `npx -y supabase@latest functions deploy loan-xero-post --project-ref umjpbuxrdydwejqtensq --no-verify-jwt` and
+> `npx -y supabase@latest functions deploy loan-find-difference --project-ref umjpbuxrdydwejqtensq --no-verify-jwt`
+> (BOTH probed 2026-12-04: answer in their own words = verify_jwt FALSE; deployed v78 / v52 postdate every commit in
+> their trees, so each deploy ships only this) + push the dashboard. Switch: `_shared/loan-posting.ts`
+> `LOAN_XERO_WRITES_ENABLED=false` (server refuses confirm/stage/revert/unstage/attach and every loan-find-difference
+> post_* flag, 403 `writes_disabled`) and `LOAN_WRITES_ENABLED=false` in the dashboard (loan splits leave the approvals
+> queue + nav badge; `_loanFn` answers any leftover write button with the reason). Still allowed: previews, mark/unmark
+> already-in-Xero, stage sweep (DB + reads), all analysis. Existing STAGED transactions stay in Xero; the sweep keeps
+> matching them. Harness: s288d/h now assert the inverse while writes are off (flip back automatically). NEW RED, known:
+> loader-failure × 2 on the retired Overview pane ("all clear" while recon loader fails — loan approvals used to keep
+> that pane busy). Overview is unreachable since s269; fix if it is ever shown again.
+>
 > **0000. SESSION 375 (2026-12-04) — LOAN CHECK (read-only advisor). Migration APPLIED; two functions + dashboard NOT YET LIVE.**
 > New Bookkeeping tab "Loan check": every loan payment in Xero for a month, graded against the LENDER's own figure
 > (statement applied split, or the lender's own schedule) → Correct / Fix (exact entry to type) / Need document. Never writes.

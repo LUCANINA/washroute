@@ -7,6 +7,7 @@ import { chooseAutoCandidate, AUTO_PICK_MAX_DAYS } from './pick-candidate.ts'
 import { scheduleGoesStale, mayPrestage, prestageRefusal } from '../_shared/schedule-provenance.ts'
 import { canWriteBookkeeping } from '../_shared/bk-write-roles.ts'
 import { journalDateWarning } from '../_shared/journal-period.ts'
+import { LOAN_XERO_WRITES_ENABLED, LOAN_WRITES_OFF_MESSAGE } from '../_shared/loan-posting.ts'
 
 // Role check: 'cpa' accounts may dry-run (preview) but never post/write.
 // admin/manager may do both. Anything else is rejected outright.
@@ -951,6 +952,17 @@ async function handleRequest(req: Request): Promise<Response> {
     // v41: the sweep is the one mode not keyed on a single split -- it has its own
     // auth (admin/manager, or pg_cron with the service-role key) and returns early.
     if (sweep_stages) return await handleStageSweep(req)
+
+    // Session 375: loan writes to Xero are OFF (see _shared/loan-posting.ts).
+    // Placed before every write branch, so no path below can reach Xero with a
+    // write: Approve (confirm), stage, revert, unstage and attach all stop here.
+    // Previews and mark/unmark-already-in-Xero (our own row only) still pass.
+    if (!LOAN_XERO_WRITES_ENABLED
+        && (confirm === true || stage === true || revert === true || unstage === true || attach_only === true)) {
+      return new Response(JSON.stringify({ error: LOAN_WRITES_OFF_MESSAGE, writes_disabled: true }), {
+        status: 403, headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' },
+      })
+    }
     if (!loan_split_id) return new Response(JSON.stringify({ error: 'loan_split_id is required' }), { status: 400 })
 
     const role = await callerRole(req)

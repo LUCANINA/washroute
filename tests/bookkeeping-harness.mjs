@@ -11729,8 +11729,15 @@ GROUPS.push({
       await p.evaluate(() => switchLoansPeriod('closing'));
       const onClosing = await p.evaluate(probe);
       t.eq(onClosing.whichTable, 'closing', 's288c: the closing table is the one on screen', JSON.stringify(onClosing.whichTable));
-      t.ok(onClosing.reached.includes('appr-split-harness-band-far'),
+      // s375: loan writes to Xero are OFF (LOAN_WRITES_ENABLED). An approval card
+      // is a POST, so with writes off a pending split must be reachable NOWHERE --
+      // the inverse of s288d. Flips back by itself if writes are re-enabled.
+      const writesOn = await p.evaluate(() => LOAN_WRITES_ENABLED);
+      if (writesOn) t.ok(onClosing.reached.includes('appr-split-harness-band-far'),
            's288d: ⭐ a split from another period is REACHABLE while the closing month is shown',
+           JSON.stringify(onClosing));
+      else t.ok(!onClosing.reached.includes('appr-split-harness-band-far') && !onClosing.allApprovalKeys.some(k => k.startsWith('appr-split-')),
+           's375: ⭐ with loan writes OFF no loan split is offered for approval anywhere',
            JSON.stringify(onClosing));
 
       /* ── THE INVARIANT THAT REPLACES THE CARD ────────────────────────────
@@ -11788,9 +11795,11 @@ GROUPS.push({
       t.eq(JSON.stringify(onInflight.reached), JSON.stringify(onClosing.reached),
            's288g: ⭐ ...and BOTH tabs reach the SAME work — the period orders it, never filters it',
            `closing ${JSON.stringify(onClosing.reached)} · inflight ${JSON.stringify(onInflight.reached)}`);
-      t.ok(onInflight.onRows.includes('appr-split-harness-band-far'),
+      if (writesOn) t.ok(onInflight.onRows.includes('appr-split-harness-band-far'),
            's288h: ⭐ ...and on In flight the split is on its own loan\'s ROW, not exiled to the line',
            JSON.stringify(onInflight.onRows));
+      else t.ok(!onInflight.onRows.includes('appr-split-harness-band-far'),
+           's375: ...and not on In flight either', JSON.stringify(onInflight.onRows));
       t.eq(onInflight.tilesUnderDebtSubview, true,
            's276h: ...and switching to In flight does not bring the tiles back', JSON.stringify(onInflight));
 
