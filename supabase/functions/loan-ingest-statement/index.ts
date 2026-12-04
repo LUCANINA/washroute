@@ -228,6 +228,24 @@ const asMeasuredDate = (v: unknown): string | null => {
   return /^\d{4}-\d{2}-\d{2}$/.test(d) ? d : null
 }
 
+// Session 375: the lender's applied split, persisted on the statement row.
+// Empty object (columns untouched) unless BOTH figures are finite numbers.
+function appliedFields(split: any, paymentDate: unknown, splitPeriod: string): Record<string, unknown> {
+  const p = split != null ? Number(split.principal) : NaN
+  const i = split != null ? Number(split.interest) : NaN
+  if (!Number.isFinite(p) || !Number.isFinite(i)) return {}
+  const d = asMeasuredDate(paymentDate)
+  return {
+    applied_to_principal: Math.round(p * 100) / 100,
+    applied_to_interest: Math.round(i * 100) / 100,
+    applied_payment_date: d,
+    // A period is recorded without a printed date ONLY when the caller stated it
+    // (split_period_label). Falling back to statement_date's month would file the
+    // SBA's 11/25 statement -- which reports the 10/22 payment -- under November.
+    applied_period: d ? d.slice(0, 7) : (splitPeriod || null),
+  }
+}
+
 const MISMATCH_TOLERANCE = 2.00 // dollars
 const AMOUNT_TOLERANCE = 0.02   // dollars -- for exact-dollar Xero matching
 const INTEREST_ACCOUNT_CODE = '800'
@@ -453,7 +471,7 @@ async function handleRequest(req: Request): Promise<Response> {
       payoff_amount, payoff_good_thru, total_amount_due, payment_due_date,
       csv_filename, csv_base64, pulled_by, transactions, explicit_split,
       anchors_only, balance_basis, balance_as_of, allow_settled_loan_write,
-      split_period_label, allow_duplicate_document,
+      split_period_label, allow_duplicate_document, applied_payment_date,
     } = body
 
     if (!lender_account_number || !statement_date || principal_balance == null || !csv_base64) {
@@ -629,6 +647,14 @@ async function handleRequest(req: Request): Promise<Response> {
         // date, omitted otherwise so the column keeps its NULL rather than
         // being set to something nobody measured.
         ...(asMeasuredDate(balance_as_of) ? { balance_as_of: asMeasuredDate(balance_as_of) } : {}),
+        // Session 375 (Loan check). The lender's own applied split lands on the
+        // STATEMENT, closed period or not -- session 289 added these columns for
+        // exactly this and nothing wrote them, so in a closed month the lender's
+        // figure was read and dropped. applied_payment_date is what the document
+        // PRINTS for that payment (measured, never computed); applied_period is
+        // its month, or the split's stated period when the document prints none
+        // (iBusiness "Last Month"). Both written only alongside a real split.
+        ...appliedFields(explicit_split, applied_payment_date, split_period_label ? splitPeriod : ''),
       }, { onConflict: 'loan_account_id,statement_date,source' })
       .select()
       .single()

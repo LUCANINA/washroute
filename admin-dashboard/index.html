@@ -4624,6 +4624,9 @@
                  queue and the Stripe payouts card. David's call — the loan variances are
                  on the Loans close band and payroll approvals are on Payroll. -->
             <button class="section-tab" id="bkvt-loans" onclick="switchBookkeepingView('loans')">Loans</button>
+            <!-- Session 375: read-only Loan check. Grades every loan payment in Xero
+                 against the lender's own statement or schedule; never writes. -->
+            <button class="section-tab" id="bkvt-check" onclick="switchBookkeepingView('check')">Loan check</button>
             <button class="section-tab" id="bkvt-payroll" onclick="switchBookkeepingView('payroll')">Payroll</button>
             <!-- Session 367 (David): "do without the Client View but keep key features like
                  Debt schedule and KPIs". Its two reference panes are now tabs of their own;
@@ -5767,6 +5770,24 @@
           </div><!-- /loans-subview-manage -->
 
           </div><!-- /bk-view-loans -->
+
+          <!-- Loan check (session 375). Read-only: compares each loan payment in
+               Xero with the lender's own figure. Rendered by renderLoanCheck(). -->
+          <div id="bk-view-check" style="display:none">
+            <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-end;gap:12px;margin-bottom:16px">
+              <div>
+                <div style="font-size:20px;font-weight:700;color:var(--gray-900)">Loan payments</div>
+                <div style="font-size:13.5px;color:var(--gray-600);margin-top:2px">Each payment compared with the lender's statement and with Xero. Read-only: nothing here writes to Xero.</div>
+              </div>
+              <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+                <label for="lc-month" style="font-size:13px;color:var(--gray-600)">Month</label>
+                <input type="month" id="lc-month" onchange="runLoanCheck()" style="height:40px;padding:0 10px;border:1px solid var(--gray-300);border-radius:var(--radius);font:inherit">
+                <span id="lc-checked" style="font-size:12.5px;color:var(--gray-500)"></span>
+                <button type="button" class="btn btn-primary" id="lc-recheck" onclick="runLoanCheck()" style="height:40px">Re-check Xero</button>
+              </div>
+            </div>
+            <div id="lc-body"></div>
+          </div><!-- /bk-view-check -->
 
           <!-- Payroll (session 206) -->
           <div id="bk-view-payroll" style="display:none">
@@ -11543,7 +11564,7 @@
     if (view === 'overview') view = 'loans';
     // Session 367: the Debt Schedule now lives ON the Loans page.
     if (view === 'client') view = 'loans';
-    if (!['loans', 'payroll', 'client'].includes(view)) view = 'loans';
+    if (!['loans', 'check', 'payroll', 'client'].includes(view)) view = 'loans';
     _bookkeepingActiveTab = view;
     // Always none. Kept as a statement rather than deleted, so the four view divs
     // still read as a set and nothing here has to special-case a missing element.
@@ -11551,6 +11572,7 @@
     document.getElementById('bk-view-loans').style.display    = view === 'loans'    ? '' : 'none';
     document.getElementById('bk-view-payroll').style.display  = view === 'payroll'  ? '' : 'none';
     document.getElementById('bk-view-client').style.display   = view === 'client'   ? '' : 'none';
+    document.getElementById('bk-view-check').style.display    = view === 'check'    ? '' : 'none';
     // Session 276: ONE dropzone, shared by Loans and Payroll. Hidden on Client
     // View, which carries its own #cv-dropzone with its own copy and its own
     // narrower job -- two dropzones on one screen would be the confusion, not
@@ -11560,6 +11582,7 @@
     document.getElementById('bkvt-loans').classList.toggle('active', view === 'loans');
     document.getElementById('bkvt-payroll').classList.toggle('active', view === 'payroll');
     document.getElementById('bkvt-client').classList.toggle('active', view === 'client');
+    document.getElementById('bkvt-check').classList.toggle('active', view === 'check');
     // Session 367: Debt Schedule / KPIs are the two halves of the old Client View.
     if (view !== 'client') ['bkvt-debt', 'bkvt-kpis'].forEach(id => {
       const b = document.getElementById(id); if (b) b.classList.remove('active'); });
@@ -11586,9 +11609,124 @@
     // Session 292: this card's only home is Loans now (see the comment on
     // #bk-payout-realloc-card) -- fire-and-forget, same as Overview/Client View
     // did, and must never hold up the rest of the tab switch.
+    if (view === 'check') { try { openLoanCheck(); } catch (e) { console.error('[loan-check]', e); } }
     if (view === 'loans') { try { _bkLoadPayoutReallocations(); } catch (_) {} }
     if (view === 'loans') { try { _bkMountDebtOnLoans(); } catch (e) { console.error('[loans-debt]', e); } }
     try { history.replaceState(null, '', '#bookkeeping/' + view); } catch(_) {}
+  }
+
+  // ── Loan check (session 375) ─────────────────────────────────────────────
+  // Read-only advisor. `loan-check` grades every loan payment in Xero for a
+  // month against the LENDER's own figure (statement "applied to" line, or the
+  // lender's amortization schedule) and returns ok / fix / wait rows. Nothing on
+  // this screen writes anywhere -- a fix is an instruction for a person to make
+  // in Xero, and Re-check reads again. Grading rules: _shared/loan-check.ts.
+  const _lcCache = {};          // month -> last result, so switching tabs is instant
+  let _lcFilter = 'all';
+  let _lcRunning = false;
+
+  function openLoanCheck() {
+    const el = document.getElementById('lc-month');
+    if (el && !el.value) {
+      // Default: last month -- the one being closed in the first days of this one.
+      const now = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/Los_Angeles' }));
+      const d = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+      el.value = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+      el.max = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    }
+    if (_lcCache[el.value]) renderLoanCheck(_lcCache[el.value]);
+    else runLoanCheck();
+  }
+
+  async function runLoanCheck() {
+    const month = document.getElementById('lc-month').value;
+    if (!month || _lcRunning) return;
+    _lcRunning = true;
+    const btn = document.getElementById('lc-recheck');
+    btn.disabled = true; btn.textContent = 'Checking Xero…';
+    if (!_lcCache[month]) document.getElementById('lc-body').innerHTML =
+      '<div style="padding:40px;text-align:center;color:var(--gray-500)">Reading Xero and the lenders\' statements…</div>';
+    try {
+      const { ok, data } = await _loanFn('loan-check', { month }, 120000);
+      if (!ok || data.error) throw new Error(data.error || 'Loan check failed');
+      _lcCache[month] = data;
+      if (document.getElementById('lc-month').value === month) renderLoanCheck(data);
+    } catch (e) {
+      document.getElementById('lc-body').innerHTML =
+        `<div style="padding:20px;border:1px solid var(--red-light);background:#fff;border-radius:var(--radius);color:var(--red)">Couldn't check: ${esc(e.message || String(e))}</div>`;
+    } finally {
+      _lcRunning = false; btn.disabled = false; btn.textContent = 'Re-check Xero';
+      // The month was changed while this check ran: its own change event was
+      // swallowed by the guard above, so pick it up now.
+      const now = document.getElementById('lc-month').value;
+      if (now && now !== month) { if (_lcCache[now]) renderLoanCheck(_lcCache[now]); else runLoanCheck(); }
+    }
+  }
+
+  function setLoanCheckFilter(f) { _lcFilter = f; const m = document.getElementById('lc-month').value; if (_lcCache[m]) renderLoanCheck(_lcCache[m]); }
+
+  function _lcMoney(v) {
+    if (v == null) return '—';
+    return (v < 0 ? '−' : '') + '$' + Math.abs(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
+
+  function renderLoanCheck(data) {
+    const c = data.counts || { ok: 0, fix: 0, wait: 0 };
+    const at = new Date(data.checked_at);
+    document.getElementById('lc-checked').textContent =
+      'Checked ' + at.toLocaleString('en-US', { timeZone: 'America/Los_Angeles', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+    const icon = {
+      fix:  '<svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+      ok:   '<svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
+      wait: '<svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><circle cx="12" cy="12" r="7"/></svg>',
+    };
+    const pill = {
+      fix:  'background:var(--red-light);color:#991b1b',
+      ok:   'background:var(--green-light);color:#065f46',
+      wait: 'background:var(--gray-100);color:var(--gray-700)',
+    };
+    const word = { fix: 'Fix', ok: 'Correct', wait: 'Need document' };
+    const tile = (k, label) => `
+      <div style="background:#fff;border:1px solid var(--gray-200);border-radius:10px;padding:16px 18px;display:flex;gap:12px;align-items:center">
+        <span style="width:34px;height:34px;border-radius:17px;display:flex;align-items:center;justify-content:center;${pill[k]}">${icon[k]}</span>
+        <div><div style="font-size:24px;font-weight:700;font-variant-numeric:tabular-nums">${c[k]}</div><div style="font-size:13px;color:var(--gray-600)">${label}</div></div>
+      </div>`;
+    const filters = [['all', `All ${data.rows.length}`], ['fix', `To fix · ${c.fix}`], ['wait', `Need document · ${c.wait}`], ['ok', `Correct · ${c.ok}`]];
+    const rows = data.rows.filter(r => _lcFilter === 'all' || r.status === _lcFilter);
+    const split = (x) => x ? `${_lcMoney(x.principal)} / ${_lcMoney(x.interest)}`
+      + (x.other && x.other.length ? `<div style="font-size:12px;color:var(--gray-500);margin-top:2px">${x.other.map(o => `${_lcMoney(o.amount)} on ${esc(o.account)}`).join(', ')}</div>` : '') : '—';
+    const fmtDate = (d) => { const [y, m, dd] = d.split('-'); return new Date(+y, +m - 1, +dd).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }); };
+    const body = rows.map(r => `
+      <tr style="vertical-align:top;border-top:1px solid var(--gray-100)">
+        <td style="padding:14px 14px;white-space:nowrap"><span style="display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border-radius:999px;font-size:12.5px;font-weight:600;${pill[r.status]}">${icon[r.status]}${word[r.status]}</span></td>
+        <td style="padding:14px 14px"><div style="font-weight:600">${esc(r.loan)}</div><div style="font-size:12.5px;color:var(--gray-500);margin-top:2px">${r.payments ? r.payments + ' payments from ' + fmtDate(r.date) : fmtDate(r.date)} · ${esc(r.code || '')}</div></td>
+        <td style="padding:14px 14px;text-align:right;white-space:nowrap;font-weight:600;font-variant-numeric:tabular-nums">${_lcMoney(r.paid)}</td>
+        <td style="padding:14px 14px;white-space:nowrap;color:var(--gray-600);font-variant-numeric:tabular-nums">${split(r.xero)}</td>
+        <td style="padding:14px 14px;white-space:nowrap;font-variant-numeric:tabular-nums"><div style="font-weight:600">${r.lender ? split(r.lender) : '—'}</div><div style="font-size:12px;color:var(--gray-500);margin-top:2px;white-space:normal">${esc(r.source)}</div></td>
+        <td style="padding:14px 14px;min-width:240px"><div style="font-weight:600">${esc(r.problem)}</div><div style="font-size:13px;color:var(--gray-600);margin-top:3px;line-height:1.45">${esc(r.action)}</div>
+          ${r.status === 'wait' && r.loan_id && /Upload/.test(r.action) ? `<button type="button" class="btn btn-ghost" style="margin-top:8px;height:36px" onclick="openLoanIntakeModal('${esc(r.loan_id)}')">Upload statement</button>` : ''}</td>
+      </tr>`).join('');
+    document.getElementById('lc-body').innerHTML = `
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin-bottom:16px">
+        ${tile('fix', 'To fix in Xero')}${tile('ok', 'Correct')}${tile('wait', 'Waiting on a document')}
+      </div>
+      <div role="group" aria-label="Filter" style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px">
+        ${filters.map(([k, l]) => `<button type="button" aria-pressed="${_lcFilter === k}" onclick="setLoanCheckFilter('${k}')" style="font:inherit;font-size:13.5px;font-weight:600;height:40px;padding:0 14px;border-radius:var(--radius);cursor:pointer;${_lcFilter === k ? 'background:var(--gray-900);color:#fff;border:1px solid var(--gray-900)' : 'background:#fff;color:var(--gray-800);border:1px solid var(--gray-300)'}">${l}</button>`).join('')}
+      </div>
+      <div style="background:#fff;border:1px solid var(--gray-200);border-radius:10px;overflow-x:auto">
+        <table style="width:100%;min-width:1000px;border-collapse:collapse;font-size:13.5px">
+          <thead><tr style="text-align:left;color:var(--gray-500);font-size:11.5px;text-transform:uppercase;letter-spacing:.05em">
+            <th scope="col" style="padding:12px 14px;font-weight:600">Status</th>
+            <th scope="col" style="padding:12px 14px;font-weight:600">Loan</th>
+            <th scope="col" style="padding:12px 14px;font-weight:600;text-align:right">Paid</th>
+            <th scope="col" style="padding:12px 14px;font-weight:600">In Xero now<br><span style="text-transform:none;letter-spacing:0;font-weight:500">principal / interest</span></th>
+            <th scope="col" style="padding:12px 14px;font-weight:600">Lender says<br><span style="text-transform:none;letter-spacing:0;font-weight:500">principal / interest</span></th>
+            <th scope="col" style="padding:12px 14px;font-weight:600">What to do</th>
+          </tr></thead>
+          <tbody>${body || `<tr><td colspan="6" style="padding:28px;text-align:center;color:var(--gray-500)">${data.rows.length ? 'Nothing in this filter.' : 'No loan payments in Xero this month.'}</td></tr>`}</tbody>
+        </table>
+      </div>
+      <div style="font-size:12.5px;color:var(--gray-500);margin-top:10px;line-height:1.5">Includes journals through ${esc(fmtDate(data.journals_through))}: a payment fixed by a later journal shows as correct. Interest account: 800.</div>`;
   }
 
   // ── Where every data-arrival hook converges (session 238) ────────────────
@@ -14441,6 +14579,8 @@
         split_period_label: p.splitPeriodLabel || undefined,
         balance_basis: p.balanceBasis || undefined,
         balance_as_of: p.balanceAsOfDate || undefined,
+        // Session 375: which payment the lender's split describes (Loan check).
+        applied_payment_date: p.appliedPaymentDate || undefined,
       });
       if (!ok || data.error) throw new Error(data.error || 'Ingest failed');
       return;
@@ -16268,6 +16408,7 @@
   let _loanUploadParsedExplicitSplit = null; // { principal, interest } from a PDF parser, if any (session 220 cont. further)
   let _loanUploadParsedSplitPeriod = null; // 'YYYY-MM' when the statement's own date is NOT the split's month (session 281)
   let _loanUploadParsedBalanceBasis = null; // 'principal_only' from a PDF parser whose statement labels its own balance (session 256, round 7)
+  let _loanUploadParsedAppliedDate = null;  // session 375: the payment the parsed split describes, as the document prints it
   let _loanUploadParsedBalanceAsOf = null;  // the date the DOCUMENT states its balance is true, when it prints one (session 284, Tech Debt #46)
 
   // ONE place decides what the basis control says, so the three callers cannot
@@ -27820,6 +27961,7 @@ ${noActivityNote}
     _loanUploadParsedSplitPeriod = null;
     _loanUploadParsedBalanceBasis = null;
     _loanUploadParsedBalanceAsOf = null;
+    _loanUploadParsedAppliedDate = null;
     _liSetBasisControl(null, false);
     _loanUploadParsedBulkPeriods = null;
     _loanUploadBulkAnchorsOnly = false;
@@ -28259,6 +28401,9 @@ ${noActivityNote}
           // what it measures in so many words, the same test session 225 used to
           // mark the Ford bulk-anchors path 'principal_only'. Session 256, round 7.
           balanceBasis: 'principal_only',
+          // Session 375: the date BayFirst prints on the "Split Out" rows -- the
+          // payment this split describes. Loan check matches on it.
+          appliedPaymentDate: _mdy2ToIso(principalRow[1]),
           explicitSplit: {
             principal: parseFloat(principalRow[2].replace(/,/g, '')),
             interest: parseFloat(interestRow[2].replace(/,/g, '')),
@@ -28350,6 +28495,10 @@ ${noActivityNote}
           // balance anchor and the reader is asked for the date, which is the
           // honest outcome. It is never filled in by inference.
           balanceAsOfDate: lastPaymentDate ? _mdyToIso(lastPaymentDate[1]) : null,
+          // Session 375: "Last Payment Date" is also the payment the Applied to
+          // Principal/Interest figures describe -- the 11/25 statement reports
+          // the 10/22 payment, so without this it would be graded as November's.
+          appliedPaymentDate: lastPaymentDate ? _mdyToIso(lastPaymentDate[1]) : null,
           explicitSplit: {
             principal: parseFloat(appliedPrincipal[1].replace(/,/g, '')),
             interest: parseFloat(appliedInterest[1].replace(/,/g, '')),
@@ -28371,6 +28520,7 @@ ${noActivityNote}
         if (!loanId || !lastPaymentDate || !interest || !principal || !balance) return null;
         return {
           statementDate: _mdyToIso(lastPaymentDate[1]),
+          appliedPaymentDate: _mdyToIso(lastPaymentDate[1]), // session 375
           principalBalance: balance[1].replace(/,/g, ''),
           accountNumber: loanId[1],
           // "Latest account balance (before current interest charges)" -- PCV's own
@@ -28391,9 +28541,11 @@ ${noActivityNote}
     },
     {
       lenderLabel: 'Ford Pro FinSimple statement (PDF)',
-      detect: (text) => /ford\.com\/finance/i.test(text) && /Your\s+Transactions\s+Since\s+Last\s+Statement/i.test(text),
+      // Session 375: Ford's late-2026 layout dropped "Your" from the heading and
+      // the colons after "Account Number" / "Principal Balance" -- both optional now.
+      detect: (text) => /ford\.com\/finance/i.test(text) && /(?:Your\s+)?Transactions\s+Since\s+Last\s+Statement/i.test(text),
       extract: (text) => {
-        const acct = text.match(/Account\s+Number:\s*(\d+)/i);
+        const acct = text.match(/Account\s+Number:?\s*(\d+)/i);
         // "Statement Date  07/20/2026" heads every Ford statement (round 4,
         // verified against David's real sample PDFs). It is THE statement's
         // own date — and the same cycle date Ford's portal CSV export
@@ -28407,7 +28559,7 @@ ${noActivityNote}
         // before the amount means the bare-"Principal" split regex below can't
         // accidentally match "Principal Balance:" itself, since "Balance:" -- not a
         // dollar sign or digit -- immediately follows "Principal " there.
-        const principalBal = text.match(/Principal\s+Balance:\s*\$?([\d,]+\.\d{2})/i);
+        const principalBal = text.match(/Principal\s+Balance:?\s*\$?([\d,]+\.\d{2})/i);
         if (!acct || !stmtDate || !principalBal) return null;
         // Bare "Principal"/"Interest" labels (not "Principal Balance:") only appear
         // as the two lines of a payment's split. A no-payment statement ("paid
@@ -28427,6 +28579,7 @@ ${noActivityNote}
           balanceBasis: 'principal_only',
         };
         if (paymentDate && principalSplit && interestSplit) {
+          out.appliedPaymentDate = _mdyToIso(paymentDate[1]); // session 375
           out.explicitSplit = {
             principal: parseFloat(principalSplit[1].replace(/,/g, '')),
             interest: parseFloat(interestSplit[1].replace(/,/g, '')),
@@ -28616,6 +28769,7 @@ ${noActivityNote}
     _loanUploadParsedSplitPeriod = null;
     _loanUploadParsedBalanceBasis = null;
     _loanUploadParsedBalanceAsOf = null;
+    _loanUploadParsedAppliedDate = null;
     _liSetBasisControl(null, false);
     _loanUploadParsedBulkPeriods = null;
     _loanUploadBulkAnchorsOnly = false;
@@ -28796,6 +28950,7 @@ ${noActivityNote}
       _loanUploadParsedSplitPeriod = browserParsed.splitPeriodLabel || null;
       _loanUploadParsedBalanceBasis = browserParsed.balanceBasis || null;
       _loanUploadParsedBalanceAsOf = browserParsed.balanceAsOfDate || null;
+      _loanUploadParsedAppliedDate = browserParsed.appliedPaymentDate || null;
       _liSetBasisControl(_loanUploadParsedBalanceBasis, true);
       _loanUploadParsedAcctNum = browserParsed.accountNumber || null;
       if (browserParsed.accountNumber) {
@@ -29199,6 +29354,7 @@ ${noActivityNote}
         // says one. Only a parser ever sets this -- there is no control for it,
         // deliberately, because a typed date is not a measurement.
         balance_as_of: _loanUploadParsedBalanceAsOf || undefined,
+        applied_payment_date: _loanUploadParsedAppliedDate || undefined, // session 375
       });
       if (!ok || data.error) throw new Error(data.error || 'Ingest failed');
       closeLoanIntakeModal();

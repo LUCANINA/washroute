@@ -2,6 +2,19 @@
 
 > ## ⏭️ START HERE — first thing, next session (left by session 369, 2026-11-06 17:5x UTC)
 >
+> **0000. SESSION 375 (2026-12-04) — LOAN CHECK (read-only advisor). Migration APPLIED; two functions + dashboard NOT YET LIVE.**
+> New Bookkeeping tab "Loan check": every loan payment in Xero for a month, graded against the LENDER's own figure
+> (statement applied split, or the lender's own schedule) → Correct / Fix (exact entry to type) / Need document. Never writes.
+> Pending, in this order (migration `session_375_statement_applied_payment` is applied and PROVEN visible via REST + 42703 control):
+> 1. `npx -y supabase@latest functions deploy loan-ingest-statement --project-ref umjpbuxrdydwejqtensq` — **NO flag**
+>    (probed 2026-12-04: gateway 401 UNAUTHORIZED_NO_AUTH_HEADER = verify_jwt true). Deployed v60 (2026-09-14 22:30 UTC)
+>    postdates every commit in its tree, so this ships only s375.
+> 2. `npx -y supabase@latest functions deploy loan-check --project-ref umjpbuxrdydwejqtensq` — **NO flag** (new; callers present a user JWT).
+> 3. Commit + push the dashboard. 4. Upload the nine November PDFs (Desktop › Loan statements) via the Loans dropzone —
+>    the statements predate this change, so their applied split/date are not on file yet. Then Loan check › November should read
+>    10 correct, 1 need-document (EIDL — its 11/25 statement reports the 10/22 payment). Verify by ROWS:
+>    `select statement_date, applied_payment_date, applied_period from loan_statements where applied_period='2026-11'`.
+>
 > **000. SESSION 373 (2026-11-23) — STRIPE PROCESSING FEES NOW GO TO 605. DEPLOYED by David 11-24 ~03:08 UTC (both probed: answer in own words, gateway off). Reclass journal saved in Xero as DRAFT 11-24 — David to post.**
 > Stripe switched to billing processing fees separately from 2026-11-13 (charges carry fee=0; daily `stripe_fee`
 > lines "Card (date)", "Terminal (date)…"). They were landing in 828 Stripe Fees ($1,705.21 Nov vs $222 Oct).
@@ -69,6 +82,44 @@
 > shared modules parse); the Node `.test.mts` sweep ran clean. The browser harness
 > was **not** run — this change touches no dashboard code.
 
+
+## Session 375 — Dec 4, 2026: Loan check — a read-only advisor
+
+**Why.** David checked November's loan payments by hand against nine lender PDFs: 7 of 18 were wrong in Xero
+(5 never split, PCV on October's split, Verdant on May's schedule row, SBA 2's principal on SBA 1's account).
+None was visible without the statements. His product direction (Bookswell): make the tool READ-ONLY — an advisor
+that never posts — and give the bookkeeper the list: ✓ / ✗ with the exact entry / "need document".
+
+**What shipped.**
+* `_shared/loan-check.ts` — pure grader. Evidence is the lender only: statement `applied_to_*` (matched by the date
+  the document PRINTS, ±5 days of the bank line, or by stated period when it prints none — iBusiness), else rows of
+  the lender's own schedule (`isContractualSchedule`; `chosen_schedule_id` honoured; two that disagree → wait).
+  Derived schedules are never evidence. Journals dated up to 75 days after a payment that move EXACTLY the needed
+  difference count as its correction; two that each do = "Corrected twice". A payment coded wholly away from its loan
+  (EIDL Nov, all to 800) is still found, by an amount the lender has stated for that loan before. Reasons are named
+  most-specific first: wrong loan account, not split, all to interest, "uses <Month>'s split" (matches another row).
+* `loan-check` edge fn — gathers inputs; **holds no Xero credentials**, reads through `xero-read` with the internal
+  secret. 2 Xero list calls per month (paged → line items included on BOTH BankTransactions and ManualJournals:
+  measured 54/54 journals with lines; session 241's "list omits lines" is true only WITHOUT `page`).
+* Migration `session_375_statement_applied_payment`: `loan_statements.applied_payment_date`, `applied_period`.
+  Needed because equal-payment loans cannot be matched by amount — the SBA's 11/25 statement reports the 10/22
+  payment, and by amount alone would grade November against October.
+* `loan-ingest-statement`: now writes `applied_to_principal/interest` (s289 added them; nothing wrote them, so in a
+  closed month the lender's figure was read and dropped) plus the two new columns. `applied_period` without a printed
+  date ONLY when the caller states `split_period_label` — never statement_date's month.
+* Dashboard: parsers return `appliedPaymentDate` (BayFirst split-out date, EIDL Last Payment Date, PCV last payment,
+  Ford "Payment Received"); Ford PDF parser accepts the late-2026 layout (no "Your", no colons). Verified on the nine
+  real November PDFs through pdfjs-dist, not pdftotext. New tab `#bookkeeping/check`.
+
+**Tests.** `tests/loan-check.test.mts` (23, green): November BEFORE David's fixes → 7 fix / 3 ok / 1 wait, each reason
+as found by hand; AFTER → 10 ok / 1 wait; journal-fix, corrected-twice, voided journal, wrong-amount journal; no
+evidence → no verdict; derived schedule not evidence (proven red by removing the provenance filter). Harness group
+`loan-check` (9, green; red when the tab is removed from the view allowlist; asserts the screen calls nothing but
+loan-check). Full harness: 37 red **identical** on HEAD and on this change — the fixture is from 2026-09-09; refresh it.
+
+**Not covered yet:** bulk history imports (Ford transaction-history) don't pass `applied_payment_date`, so their rows
+are not evidence — deliberately, the history rows' date semantics were not re-verified. Interest account is the
+constant `800`.
 
 ## Session 369 — Nov 6, 2026: one $50 failed refund held $12,133.07 out of Xero for two days
 

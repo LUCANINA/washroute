@@ -14997,6 +14997,72 @@ GROUPS.push({
    not — because "shows a figure" alone is satisfied by printing one on every
    row, which is the column nobody reads.
    ═══════════════════════════════════════════════════════════════════════════ */
+// 'loan-check' (session 375): the read-only Loan check tab. Driven by real clicks
+// on the real page; the loan-check function is answered with a three-row payload
+// shaped exactly like _shared/loan-check.ts output. Asserts the tab is reachable,
+// the counts and filters render, a wait row offers the upload, and the screen
+// calls NOTHING but loan-check -- the read-only promise, checked on the wire.
+GROUPS.push({
+  name: 'loan-check',
+  async run(t) {
+    const h = await newHarnessPage({ tab: 'loans' });
+    const p = h.page;
+    await p.evaluate(() => {
+      window.__lcCalls = [];
+      window.__lcIntake = [];
+      const payload = {
+        ok: true, month: '2026-11', checked_at: '2026-12-04T17:52:00Z', journals_through: '2026-12-04',
+        counts: { ok: 1, fix: 1, wait: 1 },
+        rows: [
+          { status: 'fix', loan_id: 'L1', loan: 'BayFirst SBA Loan', code: '243', date: '2026-11-06', paid: 2080.13, txn_id: 'x1',
+            xero: { principal: 2080.13, interest: 0, other: [] }, lender: { principal: 1056.12, interest: 1024.01 },
+            source: 'Statement, Nov 5', problem: 'Not split', action: 'Edit the Nov 6 payment: $1,056.12 to 243, $1,024.01 to 800.' },
+          { status: 'ok', loan_id: 'L2', loan: 'E-Transit Loan E6-7410', code: '338', date: '2026-11-09', paid: 643.5, txn_id: 'x2',
+            xero: { principal: 481.54, interest: 161.96, other: [] }, lender: { principal: 481.54, interest: 161.96 },
+            source: 'Statement, Nov 19', problem: 'Matches', action: 'Nothing to do.' },
+          { status: 'wait', loan_id: 'L3', loan: 'EIDL SBA Loan', code: '299', date: '2026-11-23', paid: 4791, txn_id: 'x3',
+            xero: { principal: 0, interest: 4791, other: [] }, lender: null,
+            source: 'No statement or schedule for this payment', problem: 'Can’t confirm yet', action: 'Upload the SBA statement that shows the Nov 23 payment.' },
+        ],
+      };
+      const real = window._loanFn;
+      window._loanFn = _loanFn = async (name, body) => { window.__lcCalls.push(name); return name === 'loan-check' ? { ok: true, data: payload } : real(name, body); };
+      window.openLoanIntakeModal = openLoanIntakeModal = (id) => { window.__lcIntake.push(id); };
+    });
+    await p.click('#bkvt-check');
+    await p.waitForSelector('#lc-body table', { timeout: 5000 });
+    const s = await p.evaluate(() => ({
+      shown: getComputedStyle(document.getElementById('bk-view-check')).display !== 'none',
+      loansHidden: getComputedStyle(document.getElementById('bk-view-loans')).display === 'none',
+      active: document.getElementById('bkvt-check').classList.contains('active'),
+      hash: location.hash,
+      month: document.getElementById('lc-month').value,
+      rows: document.querySelectorAll('#lc-body tbody tr').length,
+      text: document.getElementById('lc-body').textContent.replace(/\s+/g, ' '),
+    }));
+    t.ok(s.shown && s.loansHidden && s.active, 'clicking the Loan check tab shows its view and only its view', JSON.stringify(s).slice(0, 200));
+    t.eq(s.hash, '#bookkeeping/check', 'the tab survives a refresh (hash)');
+    t.ok(/^\d{4}-\d{2}$/.test(s.month), 'a month is preselected', s.month);
+    t.eq(s.rows, 3, 'one row per payment');
+    t.ok(s.text.includes('Edit the Nov 6 payment: $1,056.12 to 243, $1,024.01 to 800.'), 'a fix row carries the exact entry to make');
+    t.ok(s.text.includes('$2,080.13 / $0.00') && s.text.includes('$1,056.12 / $1,024.01'), 'Xero and the lender are shown side by side');
+
+    await p.click('#lc-body button[aria-pressed]:nth-of-type(2)');   // "To fix"
+    const f = await p.evaluate(() => [...document.querySelectorAll('#lc-body tbody tr')].map(tr => tr.textContent.includes('BayFirst')));
+    t.ok(f.length === 1 && f[0], 'the To fix filter shows only the fix row', JSON.stringify(f));
+    await p.click('#lc-body button[aria-pressed]:nth-of-type(3)');   // "Need document"
+    await p.click('#lc-body tbody button');                           // Upload statement
+    const intake = await p.evaluate(() => window.__lcIntake);
+    t.eq(JSON.stringify(intake), JSON.stringify(['L3']), 'Upload statement opens the upload for THAT loan');
+
+    await p.click('#lc-recheck');
+    await p.waitForFunction(() => !document.getElementById('lc-recheck').disabled);
+    const calls = await p.evaluate(() => window.__lcCalls);
+    t.ok(calls.length === 2 && calls.every(c => c === 'loan-check'), 'the screen calls nothing but loan-check — read-only on the wire', JSON.stringify(calls));
+    await h.close();
+  },
+});
+
 GROUPS.push({
   name: 's310-row-reads',
   async run(t) {
