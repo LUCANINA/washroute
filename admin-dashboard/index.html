@@ -11695,7 +11695,9 @@
     const order = { fix: 0, wait: 1, ok: 2 };
     const rows = data.rows.filter(r => _lcFilter === 'all' || r.status === _lcFilter)
       .slice().sort((a, b) => (order[a.status] ?? 3) - (order[b.status] ?? 3));
-    const names = (k) => data.rows.filter(r => r.status === k).map(r => r.loan).join(', ');
+    // Session 376: at most three names, then a count -- ten loan names is a paragraph.
+    const names = (k) => { const u = [...new Set(data.rows.filter(r => r.status === k).map(r => r.loan))];
+      return u.length > 3 ? `${u.slice(0, 3).join(', ')} and ${u.length - 3} more` : u.join(', '); };
     const pl = (n, one, many) => `${n} ${n === 1 ? one : many}`;
     const waitTail = c.wait ? ` ${c.wait} ${c.wait === 1 ? 'is' : 'are'} waiting on a document (${esc(names('wait'))}).` : '';
     const verdict = !data.rows.length ? ''
@@ -11713,6 +11715,7 @@
         <td style="padding:14px 14px;white-space:nowrap;color:var(--gray-600);font-variant-numeric:tabular-nums">${split(r.xero)}</td>
         <td style="padding:14px 14px;white-space:nowrap;font-variant-numeric:tabular-nums"><div style="font-weight:600">${r.lender ? split(r.lender) : '—'}</div><div style="font-size:12px;color:var(--gray-500);margin-top:2px;white-space:normal">${esc(r.source)}</div></td>
         <td style="padding:14px 14px;min-width:240px"><div style="font-weight:600">${esc(r.problem)}</div><div style="font-size:13px;color:var(--gray-600);margin-top:3px;line-height:1.45">${esc(r.action)}</div>
+          ${r.working && r.working.length ? `<details style="margin-top:6px"><summary style="cursor:pointer;font-size:12.5px;color:var(--gray-500)">Show the working</summary><ul style="margin:6px 0 0;padding-left:18px;font-size:12.5px;color:var(--gray-600);line-height:1.5">${r.working.map(w => `<li>${esc(w)}</li>`).join('')}</ul></details>` : ''}
           ${r.status === 'wait' && r.loan_id && /Upload/.test(r.action) ? `<button type="button" class="btn btn-ghost" style="margin-top:8px;height:36px" onclick="openLoanIntakeModal('${esc(r.loan_id)}')">Upload statement</button>` : ''}</td>
       </tr>`).join('');
     document.getElementById('lc-body').innerHTML = `
@@ -11726,14 +11729,14 @@
             <th scope="col" style="padding:12px 14px;font-weight:600">Status</th>
             <th scope="col" style="padding:12px 14px;font-weight:600">Loan</th>
             <th scope="col" style="padding:12px 14px;font-weight:600;text-align:right">Paid</th>
-            <th scope="col" style="padding:12px 14px;font-weight:600">In Xero now<br><span style="text-transform:none;letter-spacing:0;font-weight:500">principal / interest</span></th>
+            <th scope="col" style="padding:12px 14px;font-weight:600">In Xero now<br><span style="text-transform:none;letter-spacing:0;font-weight:500">principal / interest, after journals</span></th>
             <th scope="col" style="padding:12px 14px;font-weight:600">Lender says<br><span style="text-transform:none;letter-spacing:0;font-weight:500">principal / interest</span></th>
             <th scope="col" style="padding:12px 14px;font-weight:600">What to do</th>
           </tr></thead>
           <tbody>${body || `<tr><td colspan="6" style="padding:28px;text-align:center;color:var(--gray-500)">${data.rows.length ? 'Nothing in this filter.' : 'No loan payments in Xero this month.'}</td></tr>`}</tbody>
         </table>
       </div>
-      <div style="font-size:12.5px;color:var(--gray-500);margin-top:10px;line-height:1.5">Includes journals through ${esc(fmtDate(data.journals_through))}: a payment fixed by a later journal shows as correct. Interest account: 800.</div>`;
+      <div style="font-size:12.5px;color:var(--gray-500);margin-top:10px;line-height:1.5">Includes journals through ${esc(fmtDate(data.journals_through))}. A payment counts as correct when its split matches the lender, or when the loan's Xero balance at month-end matches the lender's${data.balances_read_at ? ` (Xero balances read ${esc(new Date(data.balances_read_at).toLocaleString('en-US', { timeZone: 'America/Los_Angeles', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }))})` : ''}. Interest account: 800.</div>`;
   }
 
   // ── Where every data-arrival hook converges (session 238) ────────────────

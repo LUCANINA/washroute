@@ -137,5 +137,45 @@ ok('two lender schedules that disagree, none chosen = wait', H['233']?.status ==
 const k = checkMonth({ ...base, statements: statements.filter(x => x.loan_id !== 't4140') })
 ok('4140 with no statement waits — our derived schedule is not evidence', byLoan(k)['242']?.status === 'wait', byLoan(k)['242']?.status)
 
+console.log('Month-end true-up journal (Dexter, October 2026 — real Xero figures read 2026-12-07)')
+// Ramona books the bank line whole, then posts ONE month-end journal bringing 233 to
+// a schedule balance. That journal ($552.40) is not the payment's split ($664.55), so
+// the per-payment test alone calls it "Not split". The balance tells the real story:
+// Xero's $79,274.35 is the OLD schedule's Oct 31 balance; the current one says $79,500.44.
+const dex = { id: 'dexter', code: '233', name: 'Dexter Loan 2', chosen_schedule_id: 'dB' }
+const dexIn: CheckInput = {
+  month: '2026-10', today: '2026-12-07', interestAccount: '800', loans: [dex], statements: [],
+  schedules: [
+    { id: 'dB', loan_id: 'dexter', source: 'claude_assisted_parse', amort_type: 'amortization_schedule',
+      rows: [{ date: '2026-10-31', principal: 3292.29, interest: 664.55, payment: 3956.84, balance: 79500.44 }] },
+    { id: 'dA', loan_id: 'dexter', source: 'claude_assisted_parse', amort_type: 'amortization_schedule',
+      rows: [{ date: '2026-10-31', principal: 3404.44, interest: 405.82, payment: 3810.26, balance: 79274.35 }] },
+  ],
+  txns: [T('dx', '2026-10-30', 'Dexter Financial', [['233', 3956.84]])],
+  journals: [{ id: 'jd', date: '2026-10-31', status: 'POSTED', narration: 'Dexter Loan 2', lines: [{ account: '800', amount: 552.40 }, { account: '233', amount: -552.40 }] }],
+  bookBalances: [{ loan_id: 'dexter', as_of: '2026-10-31', balance: 79274.35 }],
+}
+const dx = checkMonth(dexIn).rows[0]
+ok('true-up to the WRONG schedule is still a fix', dx?.status === 'fix', dx?.status)
+ok('…named as an older schedule', dx?.problem === 'Books follow an older schedule', dx?.problem)
+ok('…fix is the month-end journal for the $226.09 gap', /debit 800 \$226\.09, credit 233 \$226\.09/.test(dx?.action) && /\$79,500\.44/.test(dx?.action), dx?.action)
+ok('…"In Xero now" counts the journal', dx?.xero?.principal === 3404.44 && dx?.xero?.interest === 552.40, JSON.stringify(dx?.xero))
+ok('…working shows bank line, journal and both balances', dx?.working?.length >= 3 && dx.working.some((w: string) => /^Journal Oct 31/.test(w)), JSON.stringify(dx?.working))
+// Inverse: the same journal, but it brought 233 to the CURRENT schedule's balance.
+const dy = checkMonth({ ...dexIn, bookBalances: [{ loan_id: 'dexter', as_of: '2026-10-31', balance: 79500.44 }] }).rows[0]
+ok('true-up to the right balance = correct', dy?.status === 'ok' && /Balance matches the lender on Oct 31, after the Oct 31 journal/.test(dy.problem), dy?.problem)
+// Discrimination: without the month-end balance the old per-payment verdict comes back.
+const dz = checkMonth({ ...dexIn, bookBalances: [] }).rows[0]
+ok('no balance on file = old per-payment verdict, not a guess', dz?.status === 'fix' && dz.problem !== 'Books follow an older schedule', dz?.problem)
+// A next-month statement balance is not this month's balance.
+const dn = checkMonth({ ...dexIn, schedules: [dexIn.schedules[0]], bookBalances: [{ loan_id: 'dexter', as_of: '2026-10-31', balance: 79500.44 }],
+  loans: [{ ...dex, chosen_schedule_id: null }] }).rows[0]
+ok('balance tie works with a single schedule too', dn?.status === 'ok', dn?.problem)
+// Two journals that only TOGETHER give the lender's split.
+const dj = checkMonth({ ...dexIn, bookBalances: [], journals: [
+  { id: 'j1', date: '2026-10-31', status: 'POSTED', lines: [{ account: '800', amount: 600 }, { account: '233', amount: -600 }] },
+  { id: 'j2', date: '2026-10-31', status: 'POSTED', lines: [{ account: '800', amount: 64.55 }, { account: '233', amount: -64.55 }] }] }).rows[0]
+ok('two journals that together fix it = correct', dj?.status === 'ok' && /journals$/.test(dj.problem), dj?.problem)
+
 console.log(`\n${pass} passed, ${fail} failed`)
 if (fail) process.exit(1)

@@ -97,7 +97,7 @@ Deno.serve(async (req) => {
     // Lender-stated splits: this month's, plus six months back so a payment coded
     // entirely away from its loan can still be recognised by its usual amount.
     const { data: stmts, error: se } = await db.from('loan_statements')
-      .select('loan_account_id, statement_date, applied_to_principal, applied_to_interest, applied_payment_date, applied_period')
+      .select('loan_account_id, statement_date, applied_to_principal, applied_to_interest, applied_payment_date, applied_period, principal_balance, source')
       .in('loan_account_id', ids).not('applied_to_principal', 'is', null).not('applied_to_interest', 'is', null)
       .gte('statement_date', addDays(start, -200)).lte('statement_date', addDays(end, 60))
     if (se) throw new Error(se.message)
@@ -110,7 +110,7 @@ Deno.serve(async (req) => {
     // Batched: .in() with a long list fails opaquely (CLAUDE.md).
     for (let i = 0; i < schedIds.length; i += 100) {
       const { data, error } = await db.from('loan_amortization_rows')
-        .select('schedule_id, row_date, principal, interest, payment')
+        .select('schedule_id, row_date, principal, interest, payment, balance')
         .in('schedule_id', schedIds.slice(i, i + 100))
         .gte('row_date', addDays(start, -400)).lte('row_date', addDays(end, 400))
       if (error) throw new Error(error.message)
@@ -119,8 +119,20 @@ Deno.serve(async (req) => {
     const num = (v: unknown) => (v == null ? null : Number(v))
     const schedules = (scheds ?? []).map((s: any) => ({
       id: s.id, loan_id: s.loan_account_id, source: s.source, amort_type: s.amort_type,
-      rows: rows.filter(r => r.schedule_id === s.id).map(r => ({ date: String(r.row_date), principal: num(r.principal), interest: num(r.interest), payment: num(r.payment) })),
+      rows: rows.filter(r => r.schedule_id === s.id).map(r => ({ date: String(r.row_date), principal: num(r.principal), interest: num(r.interest), payment: num(r.payment), balance: num(r.balance) })),
     }))
+
+    // Session 376: Xero's own month-end balance per loan, rebuilt nightly from bank
+    // lines AND journals by reconciliation-run. Only for a finished month: a
+    // mid-month figure is not the balance the CPA's month-end journal aims at.
+    let bookBalances: { loan_id: string; as_of: string; balance: number; computed_at: string | null }[] = []
+    if (end < today) {
+      const { data: bb, error: be } = await db.from('loan_book_balances')
+        .select('loan_account_id, as_of, balance, computed_at').in('loan_account_id', ids)
+        .eq('as_of', end).eq('basis', 'xero_rebuild')
+      if (be) throw new Error(be.message)
+      bookBalances = (bb ?? []).map((r: any) => ({ loan_id: r.loan_account_id, as_of: String(r.as_of), balance: Number(r.balance), computed_at: r.computed_at }))
+    }
 
     const { data: sec } = await db.from('wr_internal_auth').select('secret').maybeSingle()
     if (!sec?.secret) throw new Error('internal secret missing')
@@ -136,12 +148,14 @@ Deno.serve(async (req) => {
         loan_id: s.loan_account_id, statement_date: String(s.statement_date),
         applied_principal: num(s.applied_to_principal), applied_interest: num(s.applied_to_interest),
         applied_payment_date: s.applied_payment_date, applied_period: s.applied_period,
+        principal_balance: num(s.principal_balance), source: s.source,
       })),
       schedules,
       txns: txns as Txn[],
       journals: journals as Journal[],
+      bookBalances,
     })
-    return json({ ok: true, month, checked_at: new Date().toISOString(), journals_through: jEnd, xero_payments_read: txns.length, ...result })
+    return json({ ok: true, month, checked_at: new Date().toISOString(), journals_through: jEnd, xero_payments_read: txns.length, balances_read_at: bookBalances.map(b => b.computed_at).filter(Boolean).sort()[0] ?? null, ...result })
   } catch (e) {
     return json({ error: String((e as any)?.message ?? e) }, 500)
   }

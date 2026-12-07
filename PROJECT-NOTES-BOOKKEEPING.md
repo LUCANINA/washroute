@@ -2,6 +2,16 @@
 
 > ## ⏭️ START HERE — first thing, next session (left by session 369, 2026-11-06 17:5x UTC)
 >
+> **00000000. SESSION 376b (2026-12-07) — LOAN CHECK READS MONTH-END TRUE-UP JOURNALS. NOT LIVE until:**
+> `npx -y supabase@latest functions deploy loan-check --project-ref umjpbuxrdydwejqtensq` — **NO flag** (probed 2026-12-07 17:2x UTC:
+> 401 UNAUTHORIZED_NO_AUTH_HEADER = verify_jwt true) + push the dashboard. Why: Ramona books the bank line whole, then one
+> month-end journal brings the loan account to a schedule balance; that never equals one payment's split, so Loan check said
+> "Not split". New test in `_shared/loan-check.ts`: Xero month-end balance (`loan_book_balances` xero_rebuild, as_of = month end)
+> vs the lender's (schedule row / lender-source statement dated in the month) — tie = correct; gap = a true-up journal to type;
+> Xero equal to a NON-chosen lender schedule = "Books follow an older schedule". "In Xero now" now nets that month's journals;
+> each row has "Show the working". Real finding: Dexter 233's Oct 31 Xero balance $79,274.35 is the OLD schedule (pmt $3,810.26);
+> current schedule (after the Oct 1 rate change) says $79,500.44 — $226.09 gap, Nov likely the same. Tests: loan-check.test.mts 32/32.
+>
 > **0000000. SESSION 376 (2026-12-07) — loan_statements hit exactly 1,000 rows (PostgREST cap) → "Only the first 1000 lender
 > statements could be read" banner. Fix: `_loadTablePaged()` in admin-dashboard pages loan_statements AND loan_splits (742) past
 > the cap, like `_loadAmortRowsPaged`. Also: the 4 "Approve" loan cards still on screen were c47d051b (writes off) sitting
