@@ -17899,11 +17899,35 @@
     return { data: out, error: null };
   }
 
+  // Session 376: loan_statements reached exactly 1,000 rows on 2026-12-07 and
+  // tripped the row-cap banner -- the next statement uploaded would have been
+  // silently dropped. Same cure as _loadAmortRowsPaged: page past the server cap
+  // instead of accepting it. `id` is the tie-break so page boundaries are
+  // deterministic (statement_date and period_label both have duplicates).
+  const PAGED_MAX_PAGES = 10;
+  async function _loadTablePaged(table, select, orderCol, label) {
+    const out = [];
+    for (let page = 0; page < PAGED_MAX_PAGES; page++) {
+      const from = page * PGRST_MAX_ROWS;
+      const { data, error } = await db.from(table).select(select)
+        .order(orderCol, { ascending: false })
+        .order('id', { ascending: true })
+        .range(from, from + PGRST_MAX_ROWS - 1);
+      if (error) return { data: null, error };
+      const rows = data || [];
+      out.push(...rows);
+      if (rows.length < PGRST_MAX_ROWS) return { data: out, error: null };
+    }
+    _bkNoteLoadError('paged-' + table,
+      `Only the first ${PAGED_MAX_PAGES * PGRST_MAX_ROWS} ${label} could be read and there are more. Anything derived from them may be incomplete \u2014 do not close a period on it.`);
+    return { data: out, error: null };
+  }
+
   async function loadLoans() {
     const _res = await Promise.all([
       db.from('loan_accounts').select('*').order('lender_account_number'),
-      db.from('loan_statements').select('*').order('statement_date', { ascending: false }),
-      db.from('loan_splits').select('*, loan_accounts(lender_account_number,xero_account_name,lender)').order('period_label', { ascending: false }),
+      _loadTablePaged('loan_statements', '*', 'statement_date', 'lender statements'),
+      _loadTablePaged('loan_splits', '*, loan_accounts(lender_account_number,xero_account_name,lender)', 'period_label', 'loan payment splits'),
       // Schedule-sourced splits (e.g. Dexter) have no loan_statements row -- the proof
       // document lives one level up, on the parent loan_amortization_schedules row.
       // row_date/row_type/payment are pulled too so the dashboard can compute which
@@ -17972,8 +17996,7 @@
     // loan_amortization_rows is deliberately NOT cap-checked any more: it is
     // paged now, so a full first page is normal rather than a truncation, and
     // _loadAmortRowsPaged raises its own banner if it ever runs out of pages.
-    _bkCheckRowCap('loan_statements', statements);
-    _bkCheckRowCap('loan_splits', splits);
+    // statements + splits are paged now (_loadTablePaged), so no single-read cap check.
     if (bookRes && bookRes.error) {
       console.error('loan_book_balances read failed (page continues):', bookRes.error.message || bookRes.error);
       _bkNoteLoadError('book_balances', 'Your books-side loan balances could not be read, so the close rollforward opens each loan from the best statement we hold instead. Where that statement is our own schedule, the row says so and its variance is not an independent check.');

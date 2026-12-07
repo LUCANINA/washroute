@@ -2,6 +2,11 @@
 
 > ## ⏭️ START HERE — first thing, next session (left by session 369, 2026-11-06 17:5x UTC)
 >
+> **0000000. SESSION 376 (2026-12-07) — loan_statements hit exactly 1,000 rows (PostgREST cap) → "Only the first 1000 lender
+> statements could be read" banner. Fix: `_loadTablePaged()` in admin-dashboard pages loan_statements AND loan_splits (742) past
+> the cap, like `_loadAmortRowsPaged`. Also: the 4 "Approve" loan cards still on screen were c47d051b (writes off) sitting
+> UNPUSHED — `./commit.sh` pushes both. Delete this item once the banner and the cards are gone on the live site.
+>
 > **000000. SESSION 375 (2026-12-04) — LOAN WRITES TO XERO ARE OFF (David: "turn off this manual post feature"). NOT LIVE until:**
 > `npx -y supabase@latest functions deploy loan-xero-post --project-ref umjpbuxrdydwejqtensq --no-verify-jwt` and
 > `npx -y supabase@latest functions deploy loan-find-difference --project-ref umjpbuxrdydwejqtensq --no-verify-jwt`
