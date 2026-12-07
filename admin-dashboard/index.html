@@ -11686,13 +11686,22 @@
       wait: 'background:var(--gray-100);color:var(--gray-700)',
     };
     const word = { fix: 'Fix', ok: 'Correct', wait: 'Need document' };
-    const tile = (k, label) => `
-      <div style="background:#fff;border:1px solid var(--gray-200);border-radius:10px;padding:16px 18px;display:flex;gap:12px;align-items:center">
-        <span style="width:34px;height:34px;border-radius:17px;display:flex;align-items:center;justify-content:center;${pill[k]}">${icon[k]}</span>
-        <div><div style="font-size:24px;font-weight:700;font-variant-numeric:tabular-nums">${c[k]}</div><div style="font-size:13px;color:var(--gray-600)">${label}</div></div>
-      </div>`;
-    const filters = [['all', `All ${data.rows.length}`], ['fix', `To fix · ${c.fix}`], ['wait', `Need document · ${c.wait}`], ['ok', `Correct · ${c.ok}`]];
-    const rows = data.rows.filter(r => _lcFilter === 'all' || r.status === _lcFilter);
+    // Session 376 (David: tiles + filter buttons were the same three numbers twice).
+    // The filter buttons ARE the summary now; a one-line verdict says what matters,
+    // and a filter with nothing in it is not offered.
+    const filters = [['all', `All ${data.rows.length}`], ['fix', `To fix · ${c.fix}`], ['wait', `Need document · ${c.wait}`], ['ok', `Correct · ${c.ok}`]]
+      .filter(([k]) => k === 'all' || c[k] > 0);
+    if (!filters.some(([k]) => k === _lcFilter)) _lcFilter = 'all';
+    const order = { fix: 0, wait: 1, ok: 2 };
+    const rows = data.rows.filter(r => _lcFilter === 'all' || r.status === _lcFilter)
+      .slice().sort((a, b) => (order[a.status] ?? 3) - (order[b.status] ?? 3));
+    const names = (k) => data.rows.filter(r => r.status === k).map(r => r.loan).join(', ');
+    const pl = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+    const waitTail = c.wait ? ` ${c.wait} ${c.wait === 1 ? 'is' : 'are'} waiting on a document (${esc(names('wait'))}).` : '';
+    const verdict = !data.rows.length ? ''
+      : c.fix ? `<span style="color:#991b1b;font-weight:600">${pl(c.fix, 'payment needs', 'payments need')} fixing in Xero.</span>${waitTail}`
+      : c.ok ? `All ${pl(c.ok, 'checked payment is', 'checked payments are')} correct.${waitTail}`
+      : waitTail.trim();
     const split = (x) => x ? `${_lcMoney(x.principal)} / ${_lcMoney(x.interest)}`
       + (x.other && x.other.length ? `<div style="font-size:12px;color:var(--gray-500);margin-top:2px">${x.other.map(o => `${_lcMoney(o.amount)} on ${esc(o.account)}`).join(', ')}</div>` : '') : '—';
     const fmtDate = (d) => { const [y, m, dd] = d.split('-'); return new Date(+y, +m - 1, +dd).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }); };
@@ -11707,11 +11716,9 @@
           ${r.status === 'wait' && r.loan_id && /Upload/.test(r.action) ? `<button type="button" class="btn btn-ghost" style="margin-top:8px;height:36px" onclick="openLoanIntakeModal('${esc(r.loan_id)}')">Upload statement</button>` : ''}</td>
       </tr>`).join('');
     document.getElementById('lc-body').innerHTML = `
-      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin-bottom:16px">
-        ${tile('fix', 'To fix in Xero')}${tile('ok', 'Correct')}${tile('wait', 'Waiting on a document')}
-      </div>
+      ${verdict ? `<div style="font-size:14.5px;color:var(--gray-800);margin-bottom:12px">${verdict}</div>` : ''}
       <div role="group" aria-label="Filter" style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px">
-        ${filters.map(([k, l]) => `<button type="button" aria-pressed="${_lcFilter === k}" onclick="setLoanCheckFilter('${k}')" style="font:inherit;font-size:13.5px;font-weight:600;height:40px;padding:0 14px;border-radius:var(--radius);cursor:pointer;${_lcFilter === k ? 'background:var(--gray-900);color:#fff;border:1px solid var(--gray-900)' : 'background:#fff;color:var(--gray-800);border:1px solid var(--gray-300)'}">${l}</button>`).join('')}
+        ${filters.map(([k, l]) => `<button type="button" aria-pressed="${_lcFilter === k}" onclick="setLoanCheckFilter('${k}')" style="font:inherit;font-size:13.5px;font-weight:600;height:40px;padding:0 14px;border-radius:var(--radius);cursor:pointer;display:inline-flex;align-items:center;gap:7px;${_lcFilter === k ? 'background:var(--gray-900);color:#fff;border:1px solid var(--gray-900)' : 'background:#fff;color:var(--gray-800);border:1px solid var(--gray-300)'}">${k === 'all' ? '' : `<span style="width:20px;height:20px;border-radius:10px;display:inline-flex;align-items:center;justify-content:center;${pill[k]}">${icon[k]}</span>`}${l}</button>`).join('')}
       </div>
       <div style="background:#fff;border:1px solid var(--gray-200);border-radius:10px;overflow-x:auto">
         <table style="width:100%;min-width:1000px;border-collapse:collapse;font-size:13.5px">
@@ -16576,7 +16583,10 @@
   async function loadPayroll() {
     const _pres = await Promise.all([
       db.from('payroll_imports').select('*').order('pay_period_end', { ascending: false }),
-      db.from('payroll_import_employee_lines').select('id,import_id,raw_full_name,department_key,matched_employee_id,wage_amount,er_tax_amount,er_health_amount,er_401k_amount,paycheck_tips_amount,line_type'),
+      // Session 376 QA: 711 rows and growing ~120 per payroll import, read unordered
+      // with no cap check -- a few more imports and PostgREST would silently drop an
+      // arbitrary slice of lines. Paged like loan_statements/loan_splits.
+      _loadTablePaged('payroll_import_employee_lines', 'id,import_id,raw_full_name,department_key,matched_employee_id,wage_amount,er_tax_amount,er_health_amount,er_401k_amount,paycheck_tips_amount,line_type', 'import_id', 'payroll employee lines'),
       db.from('payroll_departments').select('*').order('sort_order'),
       db.from('payroll_employees').select('*').order('full_name'),
       // Standing payroll issues that aren't tied to one pay period (session 207).
